@@ -8,7 +8,7 @@ import { Brand } from './brand';
 import { api, ApiError, message } from '@/lib/client';
 import type { Shop } from '@/lib/shop';
 
-export type OwnerData = { profile: { name: string; email: string }; shop: Shop | null; qrUrl: string | null };
+export type OwnerData = { profile: { name: string; email: string }; shop: Shop | null; qrUrl: string | null; qrOutdated: boolean };
 const OwnerContext = createContext<{ data: OwnerData; refresh: () => Promise<void> } | null>(null);
 
 export function useOwner() {

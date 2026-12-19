@@ -5,7 +5,6 @@ import { ArrowLeft, ArrowRight, CheckCircle2, CopyCheck, Send } from 'lucide-rea
 import { api, message } from '@/lib/client';
 import { customerDetails, initialPreferences, validPreferences, type CustomerDetails, type Preferences } from '@/lib/requests';
 import type { PublicShop } from '@/lib/shop';
-import { Turnstile } from './turnstile';
 
 type Document = { id: string; name: string; pages: number | null };
 
@@ -47,8 +46,6 @@ export function CustomerReview({ shop, slug, token, documents, eligible, review,
   const [details, setDetails] = useState<CustomerDetails>({ name: '', mobile: '', instructions: '' });
   const [values, setValues] = useState<Record<string, Preferences>>({});
   const [error, setError] = useState('');
-  const [captcha, setCaptcha] = useState('');
-  const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const prefs = (id: string) => values[id] ?? initialPreferences(shop.options);
 
@@ -69,13 +66,13 @@ export function CustomerReview({ shop, slug, token, documents, eligible, review,
     event.preventDefault(); setBusy(true); setError('');
     try {
       const { tracking } = await api<{ tracking: string }>('/api/public/shops/' + slug + '/submit', 'POST', {
-        token, captcha, customer: details, files: documents.map(({ id }) => ({ id, options: prefs(id) }))
+        token, customer: details, files: documents.map(({ id }) => ({ id, options: prefs(id) }))
       });
       try { localStorage.setItem('printbridge:' + slug, tracking); } catch {}
       complete(tracking);
       window.scrollTo({ top: 0 });
     } catch (issue) { setError(message(issue)); }
-    finally { setBusy(false); setCaptcha(''); setRevision((value) => value + 1); }
+    finally { setBusy(false); }
   }
 
   if (review) return <form className="panel stack" onSubmit={submit}>
@@ -89,10 +86,9 @@ export function CustomerReview({ shop, slug, token, documents, eligible, review,
       <p className="muted text-sm">{preferenceSummary(prefs(id))}</p>
       {prefs(id).instructions && <p className="preserve text-sm">{prefs(id).instructions}</p>}
     </li>)}</ul>
-    <Turnstile onToken={setCaptcha} revision={revision} />
     {error && <p className="notice error" role="alert">{error}</p>}
-    <div className="button-row"><button type="button" className="button" disabled={busy} onClick={() => { setReview(false); setError(''); setCaptcha(''); }}><ArrowLeft size={16} />Edit request</button>
-      <button className="button primary" disabled={busy || !captcha || !eligible}>{busy ? 'Submitting…' : 'Submit request'}<Send size={16} /></button></div>
+    <div className="button-row"><button type="button" className="button" disabled={busy} onClick={() => { setReview(false); setError(''); }}><ArrowLeft size={16} />Edit request</button>
+      <button className="button primary" disabled={busy || !eligible}>{busy ? 'Submitting…' : 'Submit request'}<Send size={16} /></button></div>
   </form>;
 
   return <form className="stack" onSubmit={next}>

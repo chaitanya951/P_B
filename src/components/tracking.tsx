@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { CircleCheck, Clock3 } from 'lucide-react';
 import { statusNames, terminalStatus, type Status, type Tracking } from '@/lib/requests';
+import type { RealtimeClient } from '@supabase/realtime-js';
+import { publicSupabase } from '@/lib/config';
 import { api, ApiError, message } from '@/lib/client';
 import { CustomerShell } from './customer-shell';
 
@@ -31,89 +33,69 @@ export function TrackRequest({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (busy) return;
-    const abort = new AbortController();
+    let active = true;
     let pending = false;
     let stopped = false;
-    let streaming = false;
-    let connecting = false;
-    let retry: number | undefined;
+    let connected = false;
+    let client: RealtimeClient | undefined;
+    let lastPoll = 0;
+    let refreshTimer: number | undefined;
 
-    function accept(result: Tracking) {
-      if (abort.signal.aborted) return;
-      setData(result);
-      setError('');
-      stopped = terminalStatus(result.status);
-    }
-
-    async function poll() {
-      if (document.hidden || pending || stopped || streaming) return;
+    async function refresh() {
+      if (!active || pending || stopped || document.hidden) return;
       pending = true;
+      lastPoll = Date.now();
       try {
-        const result = await api<Tracking>('/api/public/track', 'POST', { token });
-        if (!streaming && !stopped) accept(result);
+        const result = await api<Tracking & { topic: string }>('/api/public/track', 'POST', { token });
+        if (!active) return;
+        setData(result);
+        setError('');
+        stopped = terminalStatus(result.status);
+        if (stopped) client?.disconnect();
+        else if (!client) void connect(result.topic).catch(() => {});
       } catch (issue) {
-        if (!abort.signal.aborted && !streaming) setError(message(issue));
-        if (issue instanceof ApiError && issue.status === 404) stopped = true;
-      } finally { pending = false; }
-    }
-
-    async function connect() {
-      if (stopped || abort.signal.aborted || document.hidden || connecting) return;
-      connecting = true;
-      try {
-        const result = await fetch('/api/public/track/live', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token }), signal: abort.signal, cache: 'no-store'
-        });
-        if (!result.ok || !result.body) return;
-        const decoder = new TextDecoder();
-        let buffer = '';
-        const reader = result.body.getReader();
-        try {
-          for (;;) {
-            const chunk = await reader.read();
-            if (chunk.done) break;
-            buffer += decoder.decode(chunk.value, { stream: true });
-            let end = buffer.indexOf('\n');
-            while (end >= 0) {
-              const line = buffer.slice(0, end);
-              buffer = buffer.slice(end + 1);
-              streaming = true;
-              accept(JSON.parse(line) as Tracking);
-              end = buffer.indexOf('\n');
-            }
-          }
-        } finally {
-          void reader.cancel().catch(() => {});
-          reader.releaseLock();
+        if (active) setError(message(issue));
+        if (issue instanceof ApiError && issue.status === 404) {
+          stopped = true;
+          client?.disconnect();
         }
-      } catch {
-        // The polling timer keeps the status current during a stream interruption.
       } finally {
-        streaming = false;
-        connecting = false;
-        if (!abort.signal.aborted && !stopped) {
-          void poll();
-          retry = window.setTimeout(connect, 3500);
-        }
+        pending = false;
       }
     }
 
-    void connect();
-    void poll();
-    const timer = window.setInterval(poll, 4000);
-    function onVisibility() {
-      if (document.hidden) return;
-      window.clearTimeout(retry);
-      void connect();
-      void poll();
+    function invalidate() {
+      if (!active || stopped || refreshTimer !== undefined) return;
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = undefined;
+        if (pending) invalidate();
+        else void refresh();
+      }, Math.max(75, 500 - (Date.now() - lastPoll)));
     }
-    document.addEventListener('visibilitychange', onVisibility);
+
+    async function connect(topic: string) {
+      const { RealtimeClient } = await import('@supabase/realtime-js');
+      if (!active || stopped || client) return;
+      const url = new URL('/realtime/v1', publicSupabase.url);
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+      client = new RealtimeClient(url.href, { params: { apikey: publicSupabase.key } });
+      // The opaque channel carries invalidation only. The server verifies each status read.
+      client.channel(topic).on('broadcast', { event: 'changed' }, invalidate).subscribe((status) => {
+        connected = status === 'SUBSCRIBED';
+      });
+    }
+
+    void refresh();
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastPoll >= (connected ? 15_000 : 3000)) void refresh();
+    }, 3000);
+    document.addEventListener('visibilitychange', refresh);
     return () => {
-      abort.abort();
-      window.clearTimeout(retry);
+      active = false;
+      client?.disconnect();
+      window.clearTimeout(refreshTimer);
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', refresh);
     };
   }, [token, busy]);
 

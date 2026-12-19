@@ -1,7 +1,8 @@
 import { pathToFileURL } from 'node:url';
 
 export async function runSweep() {
-  const origin = process.env.NEXT_PUBLIC_APP_BASE_URL || 'http://localhost:3000';
+  const origin = process.env.NEXT_PUBLIC_APP_BASE_URL;
+  if (!origin) throw new Error('Set NEXT_PUBLIC_APP_BASE_URL.');
   const secret = process.env.CRON_SECRET;
   if (!secret || secret.length < 32) throw new Error('Set CRON_SECRET in .env.local.');
   const response = await fetch(new URL('/api/cron/sweep', origin), {

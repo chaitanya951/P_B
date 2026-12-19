@@ -19,21 +19,21 @@ export function POST(request: Request) {
       case 'register': {
         const { error } = await auth.signUp({
           email: input.email, password: input.password,
-          options: { data: { name: input.name }, captchaToken: input.captcha }
+          options: { data: { name: input.name }, emailRedirectTo: new URL('/auth/callback', appOrigin()).href }
         });
         if (error) throw new HttpError(400, 'Registration could not be started. Check your details and retry.');
         return json({ message: 'Check your inbox to verify your email.' });
       }
       case 'login': {
         const { error } = await auth.signInWithPassword({
-          email: input.email, password: input.password, options: { captchaToken: input.captcha }
+          email: input.email, password: input.password
         });
         if (error) throw new HttpError(401, 'Sign-in failed. Check your credentials and email verification.');
         return json({ next: '/owner/dashboard' });
       }
       case 'forgot': {
         const { error } = await auth.resetPasswordForEmail(input.email, {
-          redirectTo: appOrigin(), captchaToken: input.captcha
+          redirectTo: new URL('/auth/callback', appOrigin()).href
         });
         if (error && !['user_not_found', 'email_not_confirmed'].includes(error.code || '')) {
           throw new HttpError(400, 'We could not start the reset. Please try again shortly.');

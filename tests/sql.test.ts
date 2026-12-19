@@ -165,3 +165,23 @@ it('rejects a direct attempt to rotate another owner’s QR and enforces the rat
   await db.exec("update public.rate_limits set window_end=now()-interval '1 second' where key='phase-eight'");
   expect((await db.query("select public.take_rate_limit('phase-eight',2) as allowed")).rows).toEqual([{ allowed: true }]);
 });
+it('caps pending drafts per IP and retains a recheck for abandoned direct uploads', async () => {
+  const ip = 'test-ip';
+  await db.exec(`update public.shops set is_online=true where id='${shopA}'`);
+  const start = (value: string, address: string) => db.query(
+    "select public.create_public_draft($1, repeat('a',32), decode($2,'hex'), $3)", [shopA, value.repeat(32), address]
+  );
+  for (const value of ['e1','e2','e3','e4']) await start(value, ip);
+  await expect(start('e5', ip)).rejects.toMatchObject({ code: 'PB429' });
+  await start('e5', 'another-ip');
+  const reservation = await db.query<{ storage_key: string }>(`
+    select (public.reserve_public_upload($1, repeat('a',32), decode(repeat('e1',32),'hex'),
+      '40000000-0000-4000-8000-000000000002', 'test.pdf', 'application/pdf', 100, $2)).storage_key
+  `, [shopA, ip]);
+  await db.exec("update public.upload_sessions set expires_at=now() where secret_hash=decode(repeat('e1',32),'hex')");
+  await db.exec("select public.prepare_deletions()");
+  const check = await db.query("select run_after<=now() as due,recheck_after>now() as recheck from public.deletion_jobs where storage_key=$1",
+    [reservation.rows[0].storage_key]);
+  expect(check.rows).toEqual([{ due: true, recheck: true }]);
+  await start('e6', ip);
+});

@@ -7,10 +7,10 @@ describe('owner credentials', () => {
     expect(password.safeParse('printbridge123').success).toBe(false);
     expect(password.safeParse('Short1').success).toBe(false);
   });
-  it('requires CAPTCHA on public owner auth operations', () => {
-    for (const action of ['login', 'register', 'forgot']) {
-      expect(authInput.safeParse({ action, email: 'owner@example.test', password: 'PrintBridge123' }).success).toBe(false);
-    }
+  it('validates sign-in without challenge fields', () => {
+    const input = { action: 'login', email: 'owner@example.test', password: 'PrintBridge123' };
+    expect(authInput.safeParse(input).success).toBe(true);
+    expect(authInput.safeParse({ ...input, extra: 'ignored' }).success).toBe(false);
   });
 });
 

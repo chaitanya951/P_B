@@ -1,10 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { expect, type APIRequestContext } from '@playwright/test';
 
-export const origin = process.env.NEXT_PUBLIC_APP_BASE_URL || 'http://localhost:3000';
+export const origin = process.env.NEXT_PUBLIC_APP_BASE_URL!;
 export const storageUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
 export const headers = { Origin: origin };
-export const testCaptcha = 'XXXX.DUMMY.TOKEN.XXXX';
 export const credentials = 'PrintBridgeTest123';
 
 export function service() {
@@ -22,7 +21,7 @@ export async function newOwner(request: APIRequestContext, label: string) {
   });
   expect(result.error).toBeNull();
   const login = await request.post('/api/auth', {
-    headers, data: { action: 'login', email, password: credentials, captcha: testCaptcha }
+    headers, data: { action: 'login', email, password: credentials }
   });
   expect(login.ok(), await login.text()).toBeTruthy();
   return result.data.user!.id;

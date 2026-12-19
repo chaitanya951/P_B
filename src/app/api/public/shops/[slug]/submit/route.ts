@@ -1,10 +1,10 @@
+import { appOrigin } from '@/lib/config';
 import { submission, validPreferences } from '@/lib/requests';
 import { readShop } from '@/lib/shop';
-import { verifyCaptcha } from '@/lib/server/captcha';
 import { publicShop } from '@/lib/server/customer';
 import { admin, checked } from '@/lib/server/db';
 import { body, endpoint, HttpError, json, sameOrigin } from '@/lib/server/http';
-import { limitIp } from '@/lib/server/rate';
+import { limit, limitIp } from '@/lib/server/rate';
 import { hashForDb } from '@/lib/server/tokens';
 import { issuedTrackingToken } from '@/lib/server/tracking';
 
@@ -14,7 +14,7 @@ export function POST(request: Request, context: { params: Promise<{ slug: string
     await limitIp(request, 'submit', 12);
     const input = await body(request, submission);
     const shop = await publicShop((await context.params).slug);
-    await verifyCaptcha(input.captcha);
+    await limit('submit-shop:' + shop.id, 60);
     const hash = hashForDb(input.token);
     const db = admin();
     const draft = checked(await db.from('upload_sessions').select('id,request_id')
@@ -42,6 +42,6 @@ export function POST(request: Request, context: { params: Promise<{ slug: string
         p_files: input.files, p_settings: shop.supported_options
       }));
     }
-    return json({ tracking: '/track/' + token }, 201);
+    return json({ tracking: new URL('/track/' + token, appOrigin()).href }, 201);
   });
 }

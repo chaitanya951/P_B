@@ -73,7 +73,11 @@ export function ShopQr() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  if (!data.shop || !data.qrUrl) return <ShopSetup />;
+  if (!data.shop) return <ShopSetup />;
+  if (!data.qrUrl) return <section className="panel stack">
+        <h1>My QR Code</h1><p className="notice" role="status">Set a public URL to share your QR code.</p>
+    {data.qrOutdated && <p>Re-download your QR codes after setting the public URL and replace printed copies.</p>}
+  </section>;
 
   async function rotate() {
     setBusy(true); setError(''); setNote('');
@@ -86,6 +90,22 @@ export function ShopQr() {
     finally { setBusy(false); }
   }
 
+  async function downloadQr(format: 'png' | 'svg') {
+    setBusy(true); setError('');
+    try {
+      const response = await fetch('/api/owner/qr?format=' + format + '&download=1', { cache: 'no-store' });
+      if (!response.ok) throw new Error('Could not download the QR code. Try again.');
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'printbridge-qr.' + format;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await refresh();
+    } catch (issue) { setError(message(issue)); }
+    finally { setBusy(false); }
+  }
+
   async function copyLink() {
     try { await navigator.clipboard.writeText(data.qrUrl || ''); setNote('Customer link copied.'); }
     catch { setError('Copy the customer link from the field.'); }
@@ -93,6 +113,9 @@ export function ShopQr() {
 
   return <>
     <div className="page-heading"><h1>My QR Code</h1><p>Display this code where customers can scan it to send documents.</p></div>
+    {data.qrOutdated && <p className="notice" role="status">
+      The public URL changed or an older download has no recorded URL. Re-download your QR codes and replace printed copies.
+    </p>}
     <div className="panel qr-layout">
       <div className="qr-frame"><img key={data.shop.qrVersion} src="/api/owner/qr?format=png" width="208" height="208" alt="QR code for the customer upload page" /></div>
       <div className="stack">
@@ -100,8 +123,8 @@ export function ShopQr() {
         <label>Customer upload link<input readOnly value={data.qrUrl} /></label>
         <div className="button-row">
           <button className="button" onClick={copyLink}><Link2 size={17} />Copy link</button>
-          <a className="button primary" href="/api/owner/qr?format=png&download=1"><Download size={17} />PNG</a>
-          <a className="button" href="/api/owner/qr?format=svg&download=1"><Download size={17} />SVG</a>
+          <button className="button primary" onClick={() => downloadQr('png')} disabled={busy}><Download size={17} />PNG</button>
+          <button className="button" onClick={() => downloadQr('svg')} disabled={busy}><Download size={17} />SVG</button>
         </div>
         {confirm ? <div className="notice stack">
           <p>Regenerating invalidates the current QR code and customer link immediately.</p>

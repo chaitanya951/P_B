@@ -22,8 +22,9 @@ export async function trackingRequest(token: string) {
   return row;
 }
 
-export async function track(token: string): Promise<Tracking> {
-  return trackingSnapshot((await trackingRequest(token)).id);
+export async function track(token: string): Promise<Tracking & { topic: string }> {
+  const row = await trackingRequest(token);
+  return { ...await trackingSnapshot(row.id), topic: 'track:' + row.tracking_token_hash.slice(2) };
 }
 
 export async function trackingSnapshot(id: string): Promise<Tracking> {

@@ -1,13 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { canShareQr } from '../../src/lib/config';
 import { defaults } from '../../src/lib/shop';
-import { headers, newOwner, origin, pdf, service, storageUrl, testCaptcha } from './helpers';
+import { headers, newOwner, origin, pdf, service, storageUrl } from './helpers';
 
 const shopInput = { name: 'Cedar Print Shop', address: '14 Cedar Street', phone: '', workingHours: 'Mon–Sat, 9 AM–6 PM', online: true, options: defaults };
-
-async function captcha(page: Page, name: string) {
-  await expect(page.getByRole('button', { name, exact: true })).toBeEnabled({ timeout: 35_000 });
-}
 
 test('QR to upload, live tracking, owner completion and verified Storage deletion', async ({ browser, page }) => {
   const owner = await browser.newContext({ baseURL: origin });
@@ -22,11 +20,18 @@ test('QR to upload, live tracking, owner completion and verified Storage deletio
   expect(save.ok(), await save.text()).toBeTruthy();
   await ownerPage.goto('/owner/qr');
   await expect(ownerPage.getByRole('heading', { name: 'My QR Code' })).toBeVisible();
+  let shopLink = new URL('/s/' + (await save.json()).shop.slug, origin).href;
   const qr = await owner.request.get('/api/owner/qr?format=png');
-  expect(qr.headers()['content-type']).toBe('image/png');
-  const svg = await owner.request.get('/api/owner/qr?format=svg&download=1');
-  expect(svg.headers()['content-disposition']).toContain('.svg');
-  const shopLink = await ownerPage.getByLabel('Customer upload link').inputValue();
+  if (canShareQr(origin)) {
+    expect(qr.headers()['content-type']).toBe('image/png');
+    const svg = await owner.request.get('/api/owner/qr?format=svg&download=1');
+    expect(svg.headers()['content-disposition']).toContain('.svg');
+    shopLink = await ownerPage.getByLabel('Customer upload link').inputValue();
+    expect(new URL(shopLink).origin).toBe(origin);
+  } else {
+    expect(qr.status()).toBe(409);
+    await expect(ownerPage.getByText('Set a public URL to share your QR code.')).toBeVisible();
+  }
   await ownerPage.goto('/owner/requests/incoming');
   await expect(ownerPage.getByRole('heading', { name: 'Incoming Requests' })).toBeVisible();
 
@@ -43,7 +48,6 @@ test('QR to upload, live tracking, owner completion and verified Storage deletio
   await expect(page.getByRole('link', { name: 'Open PDF preview in a new tab' })).toBeVisible();
   await page.getByRole('button', { name: 'Close preview' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Cedar Customer');
-  await captcha(page, 'Upload files');
   await page.getByRole('button', { name: 'Upload files', exact: true }).click();
   await expect(page.getByText('Uploaded', { exact: false })).toHaveCount(3, { timeout: 75_000 });
   await page.getByLabel('Replace sample.doc', { exact: true }).setInputFiles({
@@ -57,13 +61,13 @@ test('QR to upload, live tracking, owner completion and verified Storage deletio
   await page.getByRole('button', { name: 'Apply to all files' }).first().click();
   await page.getByRole('button', { name: 'Review request' }).click();
   await expect(page.getByRole('heading', { name: 'Review your request' })).toBeVisible();
-  await captcha(page, 'Submit request');
   await page.getByRole('button', { name: 'Submit request', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
   const trackingLink = await page.getByRole('link', { name: 'Track request' }).getAttribute('href');
-  expect(trackingLink).toMatch(/^\/track\/[A-Za-z0-9_-]{22}$/);
+  expect(new URL(trackingLink!).origin).toBe(origin);
+  expect(new URL(trackingLink!).pathname).toMatch(/^\/track\/[A-Za-z0-9_-]{22}$/);
   expect(await page.evaluate(() => Object.entries(localStorage).some(([key, value]) =>
-    key.startsWith('printbridge:') && value.startsWith('/track/')))).toBe(true);
+    key.startsWith('printbridge:') && value.startsWith(location.origin + '/track/')))).toBe(true);
   await page.getByRole('link', { name: 'Track request' }).click();
   await expect(page.getByRole('status').getByText('Submitted')).toBeVisible();
   await expect.poll(() => broadcastStatuses.some((frame) => frame.includes('submitted'))).toBe(true);
@@ -166,7 +170,7 @@ test('anonymous access and tenant IDs cannot cross the app or Storage boundary',
 
   const known = await customer.post('/api/public/track', { headers, data: { token } });
   expect(known.ok()).toBeTruthy();
-  expect(Object.keys(await known.json()).sort()).toEqual(['created_at','events','status']);
+  expect(Object.keys(await known.json()).sort()).toEqual(['created_at','events','status','topic']);
   const invalid = await customer.post('/api/public/track', { headers, data: { token: 'A'.repeat(22) } });
   expect(invalid.status()).toBe(404);
   const cancel = await customer.patch('/api/public/track', { headers, data: { token } });
@@ -174,12 +178,17 @@ test('anonymous access and tenant IDs cannot cross the app or Storage boundary',
 
   const old = shop.slug;
   const rotate = await b.post('/api/owner/qr', { headers, data: {} });
-  expect(rotate.ok()).toBeTruthy();
-  const current = (await rotate.json()).shop.slug;
-  expect(current).not.toBe(old);
-  expect((await customer.get('/api/public/shops/' + old)).status()).toBe(404);
+  let current = old;
+  if (canShareQr(origin)) {
+    expect(rotate.ok()).toBeTruthy();
+    current = (await rotate.json()).shop.slug;
+    expect(current).not.toBe(old);
+    expect((await customer.get('/api/public/shops/' + old)).status()).toBe(404);
+  } else {
+    expect(rotate.status()).toBe(409);
+  }
   expect((await b.patch('/api/owner/shop', { headers, data: { online: false } })).ok()).toBeTruthy();
-  const offline = await customer.post('/api/public/shops/' + current, { headers, data: { action: 'start', captcha: testCaptcha } });
+  const offline = await customer.post('/api/public/shops/' + current, { headers, data: { action: 'start' } });
   expect(offline.status()).toBe(409);
 
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
@@ -198,8 +207,8 @@ test('signed upload checks the actual bytes and is scoped to the verified draft'
   expect(shop.ok(), await shop.text()).toBeTruthy();
   const endpoint = '/api/public/shops/' + (await shop.json()).shop.slug;
   const post = (data: unknown) => customer.post(endpoint, { headers, data });
-  const first = await post({ action: 'start', captcha: testCaptcha });
-  const second = await post({ action: 'start', captcha: testCaptcha });
+  const first = await post({ action: 'start' });
+  const second = await post({ action: 'start' });
   expect(first.ok(), await first.text()).toBeTruthy();
   expect(second.ok(), await second.text()).toBeTruthy();
   const token = (await first.json()).token;
@@ -210,30 +219,38 @@ test('signed upload checks the actual bytes and is scoped to the verified draft'
   const file = { name: 'sample.pdf', type, size: contents.length, prefix: [...contents.subarray(0, 16)] };
   const reserved = await post({ action: 'sign', token, id, file });
   expect(reserved.ok(), await reserved.text()).toBeTruthy();
-  const { url } = await reserved.json();
-  expect(url).toMatch(/^\/api\/public\/upload\?grant=/);
-  expect((await post({ action: 'remove', token: other, id })).ok()).toBe(true);
+  const { url, path } = await reserved.json();
+  expect(new URL(url).origin).toBe(storageUrl);
+  expect(path).toMatch(/^shops\/[\da-f-]+\/requests\/[\da-f-]+\/[\da-f-]+\.pdf$/);
 
-  const put = (path: string, data: Buffer) => customer.put(path, {
-    headers: { ...headers, 'Content-Type': type }, data
+  const verify = (draft: string, fileId: string) => post({ action: 'verify', token: draft, id: fileId });
+  const put = (signedUrl: string, data: Buffer) => customer.put(signedUrl, {
+    headers: { Origin: origin, 'Content-Type': type, 'x-upsert': 'false' }, data
   });
-  expect((await put(url.slice(0, -4) + 'bad!', contents)).status()).toBe(401);
-  expect((await put(url, Buffer.alloc(contents.length))).status()).toBe(422);
-  const slot = await service().from('upload_slots').select('storage_key').eq('id', id).single();
-  expect(slot.error).toBeNull();
-  expect(slot.data!.storage_key).toMatch(/^shops\/[\da-f-]+\/requests\/[\da-f-]+\/[\da-f-]+\.pdf$/);
-  expect((await service().storage.from('print-documents').exists(slot.data!.storage_key)).data).toBe(false);
-
-  const uploaded = await put(url, contents);
-  expect(uploaded.ok(), await uploaded.text()).toBeTruthy();
-  expect(await uploaded.json()).toEqual({ pageCount: 1 });
-  expect((await put(url, contents)).ok()).toBe(true);
-  expect((await service().storage.from('print-documents').exists(slot.data!.storage_key)).data).toBe(true);
+  expect((await verify(other, id)).status()).toBe(404);
+  expect((await put(url.slice(0, -4) + 'bad!', contents)).ok()).toBe(false);
+  expect((await put(url, Buffer.alloc(contents.length))).ok()).toBe(true);
+  expect((await verify(token, id)).status()).toBe(422);
+  expect((await post({ action: 'remove', token, id })).ok()).toBe(true);
+  const correctId = crypto.randomUUID();
+  const corrected = await post({ action: 'sign', token, id: correctId, file });
+  expect(corrected.ok(), await corrected.text()).toBeTruthy();
+  const correct = await corrected.json();
+  expect((await put(correct.url, contents)).ok()).toBe(true);
+  const validated = await verify(token, correctId);
+  expect(validated.ok(), await validated.text()).toBeTruthy();
+  expect(await validated.json()).toEqual({ pageCount: 1 });
+  expect((await verify(token, correctId)).ok()).toBe(true);
+  expect((await service().storage.from('print-documents').exists(correct.path)).data).toBe(true);
+  const hashes = [token, other].map((value) => '\\x' + createHash('sha256').update(value).digest('hex'));
+  const expired = await service().from('upload_sessions').update({ expires_at: new Date().toISOString() })
+    .in('secret_hash', hashes);
+  expect(expired.error).toBeNull();
   await owner.dispose();
   await customer.dispose();
 });
 
-test('customer status arrives on the live stream with polling unavailable', async ({ playwright, page }) => {
+test('customer tracks status via Supabase broadcasts', async ({ playwright, page }) => {
   const owner = await playwright.request.newContext({ baseURL: origin });
   const ownerId = await newOwner(owner, 'Live Owner');
   const saved = await owner.put('/api/owner/shop', { headers, data: shopInput });
@@ -247,14 +264,17 @@ test('customer status arrives on the live stream with polling unavailable', asyn
     file_count: 1, tracking_token_hash: '\\x' + Buffer.from(hash).toString('hex') }).select('id').single();
   expect(created.error).toBeNull();
   const id = created.data!.id;
-  await page.route('**/api/public/track', (route) => route.request().method() === 'POST' ? route.abort() : route.continue());
+  const frames: string[] = [];
+  page.on('websocket', (socket) => socket.on('framereceived', ({ payload }) => frames.push(payload.toString())));
   await page.goto('/track/' + token);
   await expect(page.getByRole('status').getByText('Submitted')).toBeVisible();
+  await expect.poll(() => frames.some((frame) => frame.includes('phx_reply'))).toBe(true);
   for (const [status, label] of [['viewed', 'Viewed'], ['printing', 'Printing'], ['ready', 'Ready for pickup'],
     ['completed', 'Completed']]) {
     const result = await owner.patch('/api/owner/requests/' + id + '/status', { headers, data: { status } });
     expect(result.ok(), await result.text()).toBeTruthy();
     await expect(page.getByRole('status').getByText(label, { exact: true })).toBeVisible({ timeout: 5000 });
   }
+  expect(frames.some((frame) => frame.includes('track:') && frame.includes('changed'))).toBe(true);
   await owner.dispose();
 });

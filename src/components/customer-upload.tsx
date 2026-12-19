@@ -3,11 +3,10 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { ArrowRight, CloudUpload, FileText, MapPin, ShieldCheck, Trash2 } from 'lucide-react';
 import { api, ApiError, message } from '@/lib/client';
-import { extensionType, fileAccept, sizeLabel, transfer, uploadId } from '@/lib/browser-upload';
+import { compressImage, extensionType, fileAccept, sizeLabel, transfer, uploadId } from '@/lib/browser-upload';
 import type { PublicShop } from '@/lib/shop';
 import { magic, MAX_FILE, MAX_FILES, MAX_TOTAL, type FileType, type UploadGrant } from '@/lib/uploads';
 import { CustomerShell } from './customer-shell';
-import { Turnstile } from './turnstile';
 import { CustomerReview } from './customer-review';
 import { en } from '@/lib/i18n/en';
 
@@ -20,10 +19,9 @@ type Item = {
 export function CustomerUpload({ slug }: { slug: string }) {
   const endpoint = '/api/public/shops/' + slug;
   const [shop, setShop] = useState<PublicShop>();
+  const [keepOriginal, setKeepOriginal] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
   const [token, setToken] = useState('');
-  const [captcha, setCaptcha] = useState('');
-  const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [error, setError] = useState('');
@@ -38,7 +36,10 @@ export function CustomerUpload({ slug }: { slug: string }) {
     let active = true;
     api<{ shop: PublicShop }>(endpoint).then(({ shop: value }) => { if (active) setShop(value); })
       .catch((issue) => { if (active) setError(message(issue)); });
-    try { setTracking(localStorage.getItem('printbridge:' + slug) || ''); } catch {}
+    try {
+      const saved = new URL(localStorage.getItem('printbridge:' + slug) ?? '', window.location.origin);
+      if (saved.origin === window.location.origin && /^\/track\/[A-Za-z0-9_-]{22}$/.test(saved.pathname)) setTracking(saved.href);
+    } catch {}
     const urls = previewUrls.current;
     return () => { active = false; urls.forEach((url) => URL.revokeObjectURL(url)); urls.clear(); };
   }, [endpoint, slug]);
@@ -58,7 +59,15 @@ export function CustomerUpload({ slug }: { slug: string }) {
     let total = retained.reduce((sum, item) => sum + item.file.size, 0);
     const errors: string[] = [];
     try {
-      for (const file of files) {
+      for (const original of files) {
+        const originalPrefix = new Uint8Array(await original.slice(0, 16).arrayBuffer());
+        const originalType = magic(originalPrefix);
+        if (!originalType || originalType !== extensionType(original)) {
+          errors.push(original.name + ' is not a supported document.');
+          continue;
+        }
+        const file = !keepOriginal && originalType.startsWith('image/') && original.size <= 50_000_000
+          ? await compressImage(original) : original;
         if (!file.size || file.size > MAX_FILE || total + file.size > MAX_TOTAL || retained.length + accepted.length >= MAX_FILES) {
           errors.push(file.name + ' exceeds the file or request limits.');
           continue;
@@ -107,21 +116,30 @@ export function CustomerUpload({ slug }: { slug: string }) {
     finally { setBusy(false); }
   }
 
-  async function uploadAll() {
+  async function uploadAll(only?: string) {
     setBusy(true); setError('');
     const starting = !token;
     try {
-      const draft = token || (await api<{ token: string }>(endpoint, 'POST', { action: 'start', captcha })).token;
+      const draft = token || (await api<{ token: string }>(endpoint, 'POST', { action: 'start' })).token;
       if (starting) setToken(draft);
-      for (const item of items.filter(({ sent }) => !sent)) {
+      for (const item of items.filter(({ key, sent }) => !sent && (!only || key === only))) {
         revise(item.key, { error: undefined, reserved: true });
         try {
           const grant = await api<UploadGrant>(endpoint, 'POST', {
             action: 'sign', token: draft, id: item.key, file: { name: item.file.name, size: item.file.size, type: item.type, prefix: item.prefix }
           });
           revise(item.key, { grant });
-          const { pageCount } = await transfer(grant, item.file, item.type, (progress) => revise(item.key, { progress }));
-          revise(item.key, { sent: true, progress: 100, pages: pageCount });
+          let verified: { pageCount: number | null } | undefined = grant.verified ? grant : undefined;
+          const verify = () => api<{ pageCount: number | null }>(endpoint, 'POST', { action: 'verify', token: draft, id: item.key });
+          if (!grant.verified && item.grant) {
+            try { verified = await verify(); }
+            catch (issue) { if (!(issue instanceof ApiError) || issue.status !== 409) throw issue; }
+          }
+          if (!grant.verified && !verified) {
+            await transfer(grant, item.file, item.type, (progress) => revise(item.key, { progress }));
+            verified = await verify();
+          }
+          revise(item.key, { sent: true, progress: 100, pages: verified?.pageCount ?? null });
         } catch (issue) {
           if (issue instanceof ApiError && issue.status === 404) setExpired(true);
           revise(item.key, { error: message(issue) });
@@ -130,7 +148,6 @@ export function CustomerUpload({ slug }: { slug: string }) {
     } catch (issue) { setError(message(issue)); }
     finally {
       setBusy(false);
-      if (starting) { setCaptcha(''); setRevision((value) => value + 1); }
     }
   }
 
@@ -150,7 +167,7 @@ export function CustomerUpload({ slug }: { slug: string }) {
         <strong>{shop.name}</strong><p>{shop.address}</p>{shop.workingHours && <p>{shop.workingHours}</p>}
       </div><span className={'status-toggle ' + (shop.online ? 'online' : '')}><span />{shop.online ? 'Online' : 'Offline'}</span></div>
       <div className="page-heading"><h1>Send documents</h1><p>Upload files to print at {shop.name}.</p></div>
-      {tracking && /^\/track\/[A-Za-z0-9_-]{22}$/.test(tracking) && <p className="notice"><a className="text-link" href={tracking}>Track your last request</a></p>}
+      {tracking && <p className="notice"><a className="text-link" href={tracking}>Track your last request</a></p>}
       {!shop.online ? <div className="notice" role="status">This shop is offline. You can send files when the shop reopens.</div> : <>
         {!review && <section className="panel stack">
           <h2>Documents</h2>
@@ -159,6 +176,9 @@ export function CustomerUpload({ slug }: { slug: string }) {
             <span>PDF, Word, JPG or PNG · Up to 25 MB each</span>
             <input type="file" aria-label="Choose documents" accept={fileAccept} multiple disabled={busy || selecting || expired} onChange={(event) => addFiles(event)} />
           </label>
+          <label><input type="checkbox" checked={keepOriginal} disabled={busy || selecting}
+            onChange={(event) => setKeepOriginal(event.target.checked)} /> Keep original images</label>
+          <p className="muted text-sm">Large images are compressed when you add them unless you keep the originals.</p>
           <p className="muted text-sm">{items.length} of 10 files · {sizeLabel(items.reduce((sum, value) => sum + value.file.size, 0))} of 100 MB</p>
           {items.length > 0 && <ul className="file-list">
             {items.map((item) => <li key={item.key} className="file-card">
@@ -168,6 +188,8 @@ export function CustomerUpload({ slug }: { slug: string }) {
                 {!item.sent && (item.progress > 0 || (busy && item.grant)) &&
                   <progress max={100} value={item.progress} aria-label={'Upload progress for ' + item.file.name} />}
                 {item.error && <small role="alert" className="file-error">{item.error}</small>}
+                {item.error && <button type="button" className="button" disabled={busy || expired}
+                  onClick={() => uploadAll(item.key)}>Upload failed, tap to retry</button>}
               </div>
               <div className="button-row">
                 {item.preview && <button className="button" onClick={() => setPreview(item)}>Preview</button>}
@@ -186,9 +208,8 @@ export function CustomerUpload({ slug }: { slug: string }) {
             {preview.type.startsWith('image/') ? <img className="document-preview" src={preview.preview} alt={preview.file.name} />
               : <a className="text-link" href={preview.preview} target="_blank" rel="noopener noreferrer">Open PDF preview in a new tab</a>}
           </div>}
-          {unuploaded && !token && <Turnstile onToken={setCaptcha} revision={revision} />}
           {unuploaded && <button className="button primary justify-self-start"
-            onClick={uploadAll} disabled={busy || selecting || expired || (!token && !captcha)}>
+            onClick={() => uploadAll()} disabled={busy || selecting || expired}>
             {busy ? 'Uploading…' : items.some(({ grant }) => grant) ? 'Upload remaining files' : 'Upload files'}<ArrowRight size={16} />
           </button>}
           {error && <p className="notice error" role="alert">{error}</p>}

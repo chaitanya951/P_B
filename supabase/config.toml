@@ -26,7 +26,7 @@ file_size_limit = "25MB"
 [auth]
 enabled = true
 site_url = "http://localhost:3000"
-additional_redirect_urls = ["http://localhost:3000"]
+additional_redirect_urls = ["http://localhost:3000/auth/callback", "http://localhost:3000/owner/reset-password", "http://127.0.0.1:3000/auth/callback", "http://127.0.0.1:3000/owner/reset-password"]
 enable_signup = true
 enable_anonymous_sign_ins = false
 minimum_password_length = 12
@@ -40,11 +40,6 @@ token_verifications = 20
 enable_confirmations = true
 secure_password_change = true
 max_frequency = "30s"
-
-[auth.captcha]
-enabled = true
-provider = "turnstile"
-secret = "env(TURNSTILE_SECRET_KEY)"
 
 [auth.email.template.confirmation]
 subject = "Verify your PrintBridge email"

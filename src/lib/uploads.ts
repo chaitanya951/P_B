@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { captcha, uuid } from './model';
+import { uuid } from './model';
 
 export const mimeTypes = [
   'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'image/jpeg', 'image/png'
 ] as const;
 
+export const RESUMABLE_THRESHOLD = 6 * 1024 * 1024;
 export const MAX_FILE = 25_000_000;
 export const MAX_TOTAL = 100_000_000;
 export const MAX_FILES = 10;
@@ -19,8 +20,9 @@ export const fileInput = z.strictObject({
 });
 
 export const uploadActions = [
-  z.strictObject({ action: z.literal('start'), captcha }),
+  z.strictObject({ action: z.literal('start') }),
   z.strictObject({ action: z.literal('sign'), token: uploadToken, id: uuid, file: fileInput }),
+  z.strictObject({ action: z.literal('verify'), token: uploadToken, id: uuid }),
   z.strictObject({ action: z.literal('remove'), token: uploadToken, id: uuid }),
 ] as const;
 
@@ -42,4 +44,6 @@ export function isWord(type: string) {
   return type === mimeTypes[1] || type === mimeTypes[2];
 }
 
-export type UploadGrant = { id: string; url: string };
+export type UploadGrant =
+  | { id: string; verified: true; pageCount: number | null }
+  | { id: string; verified: false; url: string; token: string; path: string; resumableUrl: string | null };

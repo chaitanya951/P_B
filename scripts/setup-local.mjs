@@ -5,14 +5,11 @@ import { createRequire } from 'node:module';
 import { parseEnv } from 'node:util';
 
 const file = '.env.local';
-const siteKey = '1x00000000000000000000AA';
-const testSecret = '1x0000000000000000000000000000000AA';
 const require = createRequire(import.meta.url);
 
 function runCli(args, streamProgress = false) {
   return spawnSync(process.execPath, [require.resolve('supabase/dist/supabase.js'), ...args], {
     encoding: 'utf8',
-    env: { ...process.env, TURNSTILE_SECRET_KEY: testSecret },
     stdio: ['ignore', 'pipe', streamProgress ? 'inherit' : 'pipe']
   });
 }
@@ -48,11 +45,9 @@ function setup() {
     SUPABASE_PUBLISHABLE_KEY: status.PUBLISHABLE_KEY,
     SUPABASE_SECRET_KEY: status.SECRET_KEY,
     SUPABASE_JWKS_URL: status.API_URL + '/auth/v1/.well-known/jwks.json',
-    NEXT_PUBLIC_APP_BASE_URL: 'http://localhost:3000',
+    NEXT_PUBLIC_APP_BASE_URL: process.env.NEXT_PUBLIC_APP_BASE_URL || new URL('/' , status.API_URL).origin.replace(/:\d+$/, ':3000'),
     CRON_SECRET: randomBytes(32).toString('base64url'),
     TRACKING_SECRET: randomBytes(32).toString('base64url'),
-    NEXT_PUBLIC_TURNSTILE_SITE_KEY: siteKey,
-    TURNSTILE_SECRET_KEY: testSecret
   };
   const content = Object.entries(settings).map(([key, value]) => key + '=' + JSON.stringify(value)).join('\n');
   writeFileSync(file, content + '\n', { flag: 'wx', mode: 0o600 });

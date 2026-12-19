@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { ownerName } from '@/lib/model';
 import { readShop } from '@/lib/shop';
-import { appOrigin } from '@/lib/config';
+import { appOrigin, canShareQr } from '@/lib/config';
 import { checked, requireOwner } from '@/lib/server/db';
 import { limit } from '@/lib/server/rate';
 import { shopOwner } from '@/lib/server/owner';
@@ -11,10 +11,15 @@ export function GET() {
   return endpoint(async () => {
     const { db, user, shop } = await shopOwner();
     const owner = checked(await db.from('owners').select('name').eq('id', user.id).single());
+    const origin = appOrigin();
+    const previousDownload = shop && !shop.qr_download_origin
+      ? checked(await db.from('audit_logs').select('id').eq('action', 'qr_download').eq('target', shop.id).limit(1))
+      : null;
     return json({
       profile: { name: owner?.name || 'Shop owner', email: user.email },
       shop: shop ? readShop(shop) : null,
-      qrUrl: shop ? appOrigin() + '/s/' + shop.slug : null
+      qrUrl: shop && canShareQr(origin) ? new URL('/s/' + shop.slug, origin).href : null,
+      qrOutdated: Boolean(shop?.qr_download_origin ? shop.qr_download_origin !== origin : previousDownload?.length)
     });
   });
 }

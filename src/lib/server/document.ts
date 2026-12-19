@@ -1,5 +1,4 @@
 import 'server-only';
-import { execFile } from 'node:child_process';
 import { fromBuffer } from 'yauzl';
 import { magic, mimeTypes, type FileType } from '@/lib/uploads';
 import { HttpError } from './http';
@@ -35,30 +34,13 @@ function isDoc(bytes: Buffer) {
   return false;
 }
 
-const countPdfScript = `
-  const { PDFDocument } = require('pdf-lib');
-  (async () => {
-    const chunks = [];
-    for await (const chunk of process.stdin) chunks.push(chunk);
-    const doc = await PDFDocument.load(Buffer.concat(chunks), { updateMetadata: false });
-    process.stdout.write(String(doc.getPageCount()));
-  })().catch(() => { process.exitCode = 1; });
-`;
-
 function pdfPages(bytes: Buffer) {
-  return new Promise<number | null>((resolve) => {
-    // Document parsing is optional metadata. Bound its memory, time, and output.
-    const child = execFile(process.execPath, ['--max-old-space-size=96', '-e', countPdfScript], {
-      timeout: 5000, maxBuffer: 4096, windowsHide: true, env: { NODE_ENV: 'production', SystemRoot: process.env.SystemRoot }
-    }, (error, stdout) => {
-      const count = Number(stdout);
-      resolve(!error && Number.isSafeInteger(count) && count > 0 ? count : null);
-    });
-    child.stdin?.on('error', () => {});
-    child.stdin?.end(bytes);
-  });
+  // Classic PDF page dictionaries are readable without expanding compressed object streams.
+  const source = bytes.toString('latin1');
+  if (/\/ObjStm\b|\/Encrypt\b/.test(source)) return null;
+  const counts = [...source.matchAll(/\/Type\s*\/Pages\b[^<>]{0,2048}?\/Count\s+(\d{1,6})\b/g)];
+  return counts.length === 1 ? Number(counts[0][1]) || null : null;
 }
-
 export async function documentPages(bytes: Buffer, type: FileType): Promise<number | null> {
   if (magic(bytes) !== type || (type === mimeTypes[1] && !isDoc(bytes)) ||
       (type === mimeTypes[2] && !await isDocx(bytes))) {

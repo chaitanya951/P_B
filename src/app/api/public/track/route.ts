@@ -4,7 +4,6 @@ import { admin, checked } from '@/lib/server/db';
 import { body, endpoint, HttpError, json, sameOrigin } from '@/lib/server/http';
 import { limitIp } from '@/lib/server/rate';
 import { hashForDb } from '@/lib/server/tokens';
-import { announceRequest } from '@/lib/server/request-updates';
 import { track, trackingRequest, trackingSnapshot } from '@/lib/server/tracking';
 
 export function POST(request: Request) {
@@ -27,7 +26,6 @@ export function PATCH(request: Request) {
     });
     if (result.error?.code === '40001') throw new HttpError(409, 'The shop already started this request. It can no longer be cancelled.');
     checked(result);
-    announceRequest(row.id);
     return json(await trackingSnapshot(row.id));
   });
 }

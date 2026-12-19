@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { admin, checked } from '@/lib/server/db';
 import { body, endpoint, HttpError, json, sameOrigin } from '@/lib/server/http';
 import { ownedRequest } from '@/lib/server/owner-requests';
-import { announceRequest } from '@/lib/server/request-updates';
 import { limit } from '@/lib/server/rate';
 
 const change = z.strictObject({
@@ -22,7 +21,6 @@ export function PATCH(input: Request, context: { params: Promise<{ id: string }>
     });
     if (result.error?.code === '40001') throw new HttpError(409, 'That status change is no longer available. Refresh the request.');
     const status = checked(result).status;
-    announceRequest(request.id);
     return json({ status });
   });
 }

@@ -15,19 +15,21 @@
     "supabase": "supabase",
     "check": "npm run typecheck && npm test",
     "sweep": "node scripts/sweep.mjs",
-    "setup:local": "node scripts/setup-local.mjs"
+    "setup:local": "node scripts/setup-local.mjs",
+    "dev:public": "node scripts/dev-public.mjs"
   },
   "dependencies": {
+    "@supabase/realtime-js": "2.120.1",
     "@supabase/ssr": "0.10.3",
     "@supabase/supabase-js": "2.120.1",
     "jose": "6.3.1",
     "lucide-react": "^0.577.0",
     "next": "^16.2.0",
-    "pdf-lib": "1.17.1",
     "qrcode": "^1.5.4",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "server-only": "0.0.1",
+    "tus-js-client": "4.3.1",
     "yauzl": "3.4.0",
     "zod": "^4.3.6"
   },

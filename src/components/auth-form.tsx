@@ -4,15 +4,12 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { ArrowUpRight, FileText, QrCode } from 'lucide-react';
 import { Brand } from './brand';
-import { Turnstile } from './turnstile';
 import { api, message } from '@/lib/client';
 import { en } from '@/lib/i18n/en';
 
 type Action = 'login' | 'register' | 'forgot' | 'reset';
 
 export function AuthForm({ action, expired = false }: { action: Action; expired?: boolean }) {
-  const [captcha, setCaptcha] = useState('');
-  const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState(expired ? 'This email link has expired. Request a fresh link.' : '');
@@ -27,9 +24,9 @@ export function AuthForm({ action, expired = false }: { action: Action; expired?
     const email = String(form.get('email') ?? '').trim();
     const password = String(form.get('password') ?? '');
     const input = {
-      register: { action: 'register', email, password, name: String(form.get('name') ?? ''), captcha },
-      login: { action: 'login', email, password, captcha },
-      forgot: { action: 'forgot', email, captcha },
+      register: { action: 'register', email, password, name: String(form.get('name') ?? '') },
+      login: { action: 'login', email, password },
+      forgot: { action: 'forgot', email },
       reset: { action: 'reset', password }
     }[action];
     try {
@@ -37,7 +34,7 @@ export function AuthForm({ action, expired = false }: { action: Action; expired?
       if (data.next) window.location.assign(data.next);
       if (data.message) setNotice(data.message);
     } catch (issue) { setError(message(issue)); }
-    finally { setBusy(false); setCaptcha(''); setRevision((old) => old + 1); }
+    finally { setBusy(false); }
   }
 
   return <main className="auth-layout">
@@ -67,10 +64,9 @@ export function AuthForm({ action, expired = false }: { action: Action; expired?
             title={action === 'login' ? undefined : '12 or more characters with uppercase, lowercase and a number.'} required />
             {action !== 'login' && <small>12 or more characters with uppercase, lowercase and a number.</small>}</label>}
           {action === 'login' && <Link className="text-link self-end" href="/owner/forgot-password">Forgot password?</Link>}
-          {action !== 'reset' && <Turnstile onToken={setCaptcha} revision={revision} />}
           {error && <div className="notice error" role="alert">{error}</div>}
           {notice && <div className="notice success" role="status">{notice}</div>}
-          <button className="button primary" disabled={busy || (action !== 'reset' && !captcha)}>{busy ? 'Please wait…' : button}<ArrowUpRight size={17} /></button>
+          <button className="button primary" disabled={busy}>{busy ? 'Please wait…' : button}<ArrowUpRight size={17} /></button>
         </form>
         <div className="auth-alt">{action === 'login'
           ? <>New to PrintBridge? <Link className="text-link" href="/owner/register">Create an account</Link></>

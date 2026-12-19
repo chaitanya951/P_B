@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { body, endpoint, sameOrigin } from '@/lib/server/http';
 
@@ -16,7 +16,9 @@ it('enforces a byte cap even when content length is absent or wrong', async () =
 });
 
 it('rejects cross-origin changes, invalid content types and unexpected properties', async () => {
+  vi.stubEnv('NEXT_PUBLIC_APP_BASE_URL', 'https://print.example');
   expect(() => sameOrigin(request('{}', { origin: 'https://other.example' }))).toThrow(/origin/);
+  vi.unstubAllEnvs();
   await expect(body(request('{}', { 'content-type': 'text/plain' }), z.object({}))).rejects.toThrow(/JSON/);
   await expect(body(request('{"unexpected":true}'), z.strictObject({}))).rejects.toThrow();
 });

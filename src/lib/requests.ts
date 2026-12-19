@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { captcha, uuid } from './model';
+import { uuid } from './model';
 import { paperSizes, type ShopInput } from './shop';
 import { MAX_FILES, uploadToken } from './uploads';
 import { en } from './i18n/en';
@@ -52,7 +52,7 @@ export const customerDetails = z.strictObject({
 export type CustomerDetails = z.infer<typeof customerDetails>;
 
 export const submission = z.strictObject({
-  token: uploadToken, captcha, customer: customerDetails,
+  token: uploadToken, customer: customerDetails,
   files: z.array(z.strictObject({ id: uuid, options: preferencesSchema })).min(1).max(MAX_FILES)
     .refine((files) => new Set(files.map(({ id }) => id)).size === files.length)
 });

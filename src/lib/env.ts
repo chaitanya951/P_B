@@ -11,8 +11,7 @@ const serverSchema = z.object({
   SUPABASE_SECRET_KEY: z.string().startsWith('sb_secret_').min(25),
   SUPABASE_JWKS_URL: z.url({ protocol: /^https?$/ }),
   CRON_SECRET: z.string().min(32),
-  TRACKING_SECRET: z.string().min(32),
-  TURNSTILE_SECRET_KEY: z.string().min(1)
+  TRACKING_SECRET: z.string().min(32)
 });
 
 export function validateEnv() {

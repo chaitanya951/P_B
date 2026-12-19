@@ -49,6 +49,7 @@ export async function requireOwner(writeCookies = true) {
 
 export function checked<T>(response: { data: T; error: { code?: string } | null }): T {
   if (response.error) {
+    if (response.error.code === 'PB429') throw new HttpError(429, 'Too many pending uploads. Finish an existing request or try again later.');
     if (response.error.code === 'P0002') throw new HttpError(404, 'We couldn’t find that item.');
     if (response.error.code === '23505' || response.error.code === '40001') {
       throw new HttpError(409, 'This item changed. Refresh and try again.');

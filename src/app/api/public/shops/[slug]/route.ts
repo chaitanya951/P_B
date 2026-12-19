@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import { uploadActions } from '@/lib/uploads';
-import { verifyCaptcha } from '@/lib/server/captcha';
-import { createDraft, grantUpload, publicShop, publicShopView, removeUpload } from '@/lib/server/customer';
+import { createDraft, grantUpload, publicShop, publicShopView, removeUpload, verifyUpload } from '@/lib/server/customer';
 import { body, endpoint, HttpError, json, sameOrigin } from '@/lib/server/http';
-import { limitIp } from '@/lib/server/rate';
+import { ipKey, limit, limitIp } from '@/lib/server/rate';
 
 type Context = { params: Promise<{ slug: string }> };
 const actions = z.discriminatedUnion('action', uploadActions);
+export const maxDuration = 60;
 
 export function GET(request: Request, context: Context) {
   return endpoint(async () => {
@@ -24,11 +24,14 @@ export function POST(request: Request, context: Context) {
     if (!shop.is_online) throw new HttpError(409, 'The shop is offline. Please try again when it reopens.');
     switch (input.action) {
       case 'start':
-        await limitIp(request, 'draft-create', 20);
-        await verifyCaptcha(input.captcha);
-        return json(await createDraft(shop), 201);
+        await Promise.all([limitIp(request, 'draft-create', 6), limit('draft-shop:' + shop.id, 40)]);
+        return json(await createDraft(shop, ipKey(request)), 201);
       case 'sign':
-        return json(await grantUpload(shop, input.token, input.id, input.file), 201);
+        await Promise.all([limitIp(request, 'sign', 20), limit('sign-shop:' + shop.id, 120)]);
+        return json(await grantUpload(shop, input.token, input.id, input.file, ipKey(request)), 201);
+      case 'verify':
+        await limitIp(request, 'verify-upload', 30);
+        return json(await verifyUpload(shop, input.token, input.id));
       case 'remove':
         return json(await removeUpload(shop, input.token, input.id));
     }

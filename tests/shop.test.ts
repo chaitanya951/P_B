@@ -8,3 +8,10 @@ it('validates shop options and only accepts non-identifying public slug syntax',
   expect(slugSchema.safeParse('a'.repeat(32)).success).toBe(true);
   expect(slugSchema.safeParse('10000000-0000-4000-8000-000000000001').success).toBe(false);
 });
+
+it('refuses QR generation for loopback and private network origins', async () => {
+  const { canShareQr } = await import('@/lib/config');
+  for (const origin of ['http://localhost:3000','http://127.0.0.1:3000','http://192.168.29.143','http://10.1.2.3',
+    'http://172.16.3.4','http://[::1]:3000','http://[fd00::1]']) expect(canShareQr(origin)).toBe(false);
+  expect(canShareQr('https://print.example.com')).toBe(true);
+});
