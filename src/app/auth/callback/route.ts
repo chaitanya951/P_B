@@ -13,6 +13,16 @@ export function GET(request: Request) {
     await limitIp(request, 'confirm', 20);
     const input = query.safeParse(Object.fromEntries(new URL(request.url).searchParams));
     const login = new URL('/owner/login?link=expired', appOrigin());
+    const code = new URL(request.url).searchParams.get('code');
+    if (code && code.length <= 512) {
+      const client = await ownerClient();
+      const { data, error } = await client.auth.exchangeCodeForSession(code);
+      if (error || !data.user || !data.session) return Response.redirect(new URL('/owner/login', appOrigin()), 303);
+      const isRecovery = 'redirectType' in data && data.redirectType === 'recovery';
+      if (isRecovery) (await cookies()).set('pb-recovery', recoveryProof(data.session.access_token), { httpOnly: true, sameSite: 'lax', secure: appOrigin().startsWith('https:'), path: '/', maxAge: 600 });
+      return Response.redirect(new URL(isRecovery ? '/owner/reset-password' : '/owner/dashboard', appOrigin()), 303);
+    }
+    
     if (!input.success) return Response.redirect(login, 303);
     const client = await ownerClient();
     const { data, error } = await client.auth.verifyOtp(input.data);
