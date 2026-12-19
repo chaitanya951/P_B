@@ -1,19 +1,23 @@
 import { z } from 'zod';
 
-const originSchema = z.url({ protocol: /^https?$/ }).refine((value) => {
+const originSchema = z.url({ protocol: /^https?$/ }).pipe(z.string().refine((value) => {
   const url = new URL(value);
   return !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash;
-}).transform((value) => new URL(value).origin);
+})).transform((value) => new URL(value).origin);
 const schema = z.object({
   NEXT_PUBLIC_SUPABASE_URL: originSchema,
-  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().startsWith('sb_publishable_').min(25),
-  NEXT_PUBLIC_APP_BASE_URL: originSchema
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().startsWith('sb_publishable_').min(25)
 });
 
 export function appOrigin() {
-  const result = originSchema.safeParse(process.env.NEXT_PUBLIC_APP_BASE_URL);
-  if (!result.success) throw new Error('Set NEXT_PUBLIC_APP_BASE_URL to the app origin.');
-  if (process.env.VERCEL === '1' && !result.data.startsWith('https:')) {
+  const onVercel = process.env.VERCEL === '1';
+  const productionDomain = onVercel ? process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() : undefined;
+  const configured = process.env.NEXT_PUBLIC_APP_BASE_URL?.trim();
+  const result = originSchema.safeParse(configured || (productionDomain ? 'https://' + productionDomain : ''));
+  if (!result.success) {
+    throw new Error('Set NEXT_PUBLIC_APP_BASE_URL to the app origin or enable Vercel System Environment Variables.');
+  }
+  if (onVercel && !result.data.startsWith('https:')) {
     throw new Error('NEXT_PUBLIC_APP_BASE_URL must use HTTPS on Vercel.');
   }
   return result.data;
@@ -22,8 +26,7 @@ export function appOrigin() {
 export function publicEnv() {
   const result = schema.safeParse({
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
-    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-    NEXT_PUBLIC_APP_BASE_URL: process.env.NEXT_PUBLIC_APP_BASE_URL
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
   });
   if (!result.success) {
     throw new Error('Invalid environment settings: ' + result.error.issues.map((issue) => issue.path.join('.')).join(', '));

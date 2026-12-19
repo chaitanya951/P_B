@@ -1,6 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
-import { publicEnv } from './config';
+import { appOrigin, publicEnv } from './config';
 
 const serverSchema = z.object({
   SUPABASE_URL: z.url({ protocol: /^https?$/ }).refine((value) => {
@@ -15,6 +15,7 @@ const serverSchema = z.object({
 });
 
 export function validateEnv() {
+  appOrigin();
   publicEnv();
   const result = serverSchema.safeParse(process.env);
   if (!result.success) {

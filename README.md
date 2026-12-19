@@ -16,7 +16,7 @@ Vercel handles HTTP-to-HTTPS redirects. PrintBridge adds HSTS for the configured
 
 | Variable | Use |
 |---|---|
-| `NEXT_PUBLIC_APP_BASE_URL` | Canonical public HTTPS origin |
+| `NEXT_PUBLIC_APP_BASE_URL` | Canonical public HTTPS origin. If blank, PrintBridge uses the Vercel project production domain when System Environment Variables are enabled. |
 | `NEXT_PUBLIC_SUPABASE_URL` | Browser Supabase project origin |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Browser publishable key |
 | `SUPABASE_URL` | Server Supabase project origin |
@@ -30,7 +30,7 @@ Generate independent random secrets of at least 32 characters. Keep the secret k
 
 ### Supabase Auth and email
 
-In **Authentication → URL Configuration**, set **Site URL** to your canonical public HTTPS origin, exactly as in `NEXT_PUBLIC_APP_BASE_URL`. Under **Redirect URLs**, add both exact URLs:
+In **Authentication → URL Configuration**, set **Site URL** to your canonical public HTTPS origin, matching `NEXT_PUBLIC_APP_BASE_URL` or the Vercel production domain used when the setting is blank. Under **Redirect URLs**, add both exact URLs:
 
 - `PUBLIC_ORIGIN/auth/callback`
 - `PUBLIC_ORIGIN/owner/reset-password`
