@@ -14,6 +14,6 @@ export const en = {
     active: ['Active Requests', 'Manage jobs being printed or ready for pickup.'],
     completed: ['Completed Requests', 'View completed, rejected and cancelled jobs.']
   },
-  documentPrivacy: 'Only this shop can access your documents. Files are scheduled for deletion within 1 hour of completion, rejection or cancellation, or after 24 hours at the latest. Mobile number is optional.'
+  documentPrivacy: 'Only this shop can access your documents. Files become eligible for deletion one hour after completion, rejection or cancellation, or 24 hours after submission, whichever comes first. They are removed when cleanup is run. Mobile number is optional.'
 } as const;
 

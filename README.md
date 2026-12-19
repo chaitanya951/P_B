@@ -7,7 +7,7 @@ PrintBridge lets a print shop receive files from a public QR link. Owners sign i
 1. Put this revision in your Git repository and import the project into Vercel as **Next.js**, using Node.js 22. Assign the permanent public HTTPS domain before distributing a QR code.
 2. Create or select a hosted Supabase project. Apply the files in [`supabase/migrations`](supabase/migrations) in order. For a fresh project using the SQL Editor, run [`supabase/setup.sql`](supabase/setup.sql) instead. For an existing PrintBridge database, apply only the new migrations.
 3. In Vercel, add the environment variables below for Production and keep automatic System Environment Variables enabled. Both Supabase URLs should identify the same hosted project. The app expects an asymmetric Supabase Auth signing key and the issuer's public JWKS endpoint.
-4. Configure [Supabase Auth](#supabase-auth-and-email), verify [Storage CORS](#storage-and-cors), and enable [one sweep schedule](#schedule-file-cleanup). Deploy or redeploy once these settings are in place.
+4. Configure [Supabase Auth](#supabase-auth-and-email), and verify [Storage CORS](#storage-and-cors). Deploy or redeploy once these settings are in place.
 5. Open `/api/health` on the production origin. It should return `{"status":"ok"}`. Run the mobile-data checklist before printing QR codes.
 
 Vercel handles HTTP-to-HTTPS redirects. PrintBridge adds HSTS for the configured HTTPS origin. The Git integration uses the standard Next.js build; this project needs no `vercel.json`. [Vercel HTTPS behavior](https://vercel.com/docs/security/reverse-proxy)
@@ -49,33 +49,12 @@ Confirm CORS on the actual hosted project before launch. From the production bro
 
 Limits are 25 MB per file, 10 files and 100 MB per submitted request. Reservations limit the temporary Storage budget separately because native signatures cannot encode the requested byte count. The server verifies the actual byte count before submission. Check your project's Storage quota and global upload limit. [Small signed uploads](https://supabase.com/docs/guides/storage/uploads/standard-uploads) · [Signed TUS uploads](https://supabase.com/docs/guides/storage/uploads/resumable-uploads) · [Storage limits](https://supabase.com/docs/guides/storage/uploads/file-limits)
 
-### Schedule file cleanup
+### Clean up files manually
 
-The app exposes `POST /api/cron/sweep`, authorized by `Authorization: Bearer <CRON_SECRET>`. Use **one** of these 15-minute schedules.
+Run `npm run sweep` from a machine with the app's environment values. This calls the protected cleanup endpoint using `CRON_SECRET`.
 
-**Supabase Cron.** Enable `pg_cron` and `pg_net`. In Supabase Vault, create `printbridge_public_origin` with the public origin and `printbridge_cron_secret` with the dedicated cron secret. In the SQL Editor, run:
+Unsubmitted drafts expire after one hour. Submitted files become eligible for deletion one hour after completion, rejection, or cancellation, or 24 hours after submission, whichever comes first. The files are deleted when you run cleanup after they become eligible. Run cleanup again to retry failures and recheck abandoned upload paths after their signed upload windows expire. [Signed upload lifetime](https://supabase.com/docs/reference/javascript/storage-from-createsigneduploadurl) · [TUS upload lifetime](https://supabase.com/docs/guides/storage/uploads/resumable-uploads)
 
-```sql
-select cron.schedule('printbridge-sweep', '*/15 * * * *', $$
-  select net.http_post(
-    url := rtrim((select decrypted_secret from vault.decrypted_secrets
-                  where name = 'printbridge_public_origin'), '/') || '/api/cron/sweep',
-    headers := jsonb_build_object(
-      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets
-                                     where name = 'printbridge_cron_secret'),
-      'Content-Type', 'application/json'
-    ),
-    body := '{}'::jsonb,
-    timeout_milliseconds := 60000
-  );
-$$);
-```
-
-Check the job history and the HTTP result from `pg_net`. [Supabase Cron and Vault example](https://supabase.com/docs/guides/functions/schedule-functions)
-
-**Free external scheduler.** Create a job at [cron-job.org](https://cron-job.org/) with the public `/api/cron/sweep` URL, method **POST**, an empty request body, and the same **Authorization** header. Schedule it every 15 minutes and verify a successful first run. Use the dedicated cron secret here.
-
-An unsubmitted draft expires one hour after creation. The next successful sweep deletes the staged files and verifies absence. Native Supabase upload links last two hours, and TUS sessions can last 24 hours. The sweeper rechecks the reserved paths after those windows to catch a late write. Terminal requests are due one hour after completion, rejection, or cancellation, with a 24-hour fallback. File deletion retries on failure. Minimal request metadata stays for up to 90 days. You can also call the job with `npm run sweep` from a machine with the app's environment values. [Signed upload lifetime](https://supabase.com/docs/reference/javascript/storage-from-createsigneduploadurl) · [TUS upload lifetime](https://supabase.com/docs/guides/storage/uploads/resumable-uploads)
 
 ## Demo from a laptop with a Cloudflare Tunnel
 
@@ -94,7 +73,7 @@ Quick Tunnel addresses stop working when the session ends. For permanent printed
 - [ ] Set a shop online and download its QR. Turn off Wi-Fi on a physical phone and scan the QR over mobile data.
 - [ ] Upload a small file and a file over 6 MiB. Check per-file progress. Try an interrupted upload and retry it. Check that a large image is compressed by default and that **Keep original images** preserves the original.
 - [ ] Submit and verify the request appears live in **Incoming Requests**. Open the confirmation tracking link on the phone and advance the job from the owner portal.
-- [ ] Confirm the tracking page updates and that a completed test request's files disappear after the sweep. Check that the dashboard contains the remaining request metadata.
+- [ ] Confirm the tracking page updates and that an expired test request's files disappear after running `npm run sweep`. Check that the dashboard contains the remaining request metadata.
 
 ## Local development
 
