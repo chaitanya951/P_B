@@ -4,6 +4,10 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 
 const db = new PGlite();
 const migrations = 'supabase/migrations';
+const files = readdirSync(migrations).filter((file) => file.endsWith('.sql')).sort();
+const legacyDraft = '30000000-0000-4000-8000-000000000001';
+const legacyFile = '40000000-0000-4000-8000-000000000001';
+const publishedFile = '40000000-0000-4000-8000-000000000004';
 const a = '10000000-0000-4000-8000-000000000001';
 const b = '10000000-0000-4000-8000-000000000002';
 const shopA = '20000000-0000-4000-8000-000000000001';
@@ -33,7 +37,9 @@ beforeAll(async () => {
     create function realtime.topic() returns text language sql as $$ select null::text $$;
     create function realtime.send(jsonb,text,text,boolean) returns void language plpgsql as $$ begin return; end $$;
   `);
-  await db.exec(readFileSync('supabase/setup.sql', 'utf8'));
+  for (const file of files.slice(0, -1)) {
+    await db.exec(readFileSync(migrations + '/' + file, 'utf8'));
+  }
   await db.exec(`
     insert into auth.users values ('${a}', '{"name":"Owner A"}'), ('${b}', '{"name":"Owner B"}');
     insert into public.shops (id,owner_id,name,address,slug) values
@@ -49,6 +55,24 @@ beforeAll(async () => {
     insert into public.audit_logs (owner_id,action) values ('${a}','test'), ('${b}','test');
     insert into storage.objects values ('print-documents');
   `);
+  await db.exec(`
+    insert into public.upload_sessions (id,shop_id,qr_version,secret_hash)
+      values ('${legacyDraft}','${shopA}',1,decode(repeat('cc',32),'hex'));
+    insert into public.upload_slots
+      (id,session_id,original_name,mime_type,size,storage_key,uploaded_at,scan_status,page_count)
+      values ('${legacyFile}','${legacyDraft}','invoice.pdf',
+        'application/pdf',100,'clean/invoice',now(),'not_scanned',2);
+
+    update public.request_files set id='${publishedFile}' where storage_key='files/B';
+    insert into public.upload_sessions (id,shop_id,qr_version,secret_hash,request_id)
+      select id,shop_id,1,decode(repeat('ce',32),'hex'),id from public.print_requests where shop_id='${shopB}';
+    insert into public.upload_slots
+      (id,session_id,original_name,mime_type,size,storage_key,uploaded_at,scan_status,page_count)
+      select '40000000-0000-4000-8000-000000000005',id,'doc.pdf',
+        'application/pdf',100,'files/B',now(),'not_scanned',1 from public.print_requests where shop_id='${shopB}';
+  `);
+  const upgrade = readFileSync(migrations + '/' + files.at(-1), 'utf8');
+  await db.exec(upgrade);
 });
 
 afterAll(() => db.close());
@@ -62,7 +86,7 @@ it('enables RLS on all application tables and denies anonymous access', async ()
   const tables = await db.query<{ relname: string; relrowsecurity: boolean }>(
     "select relname, relrowsecurity from pg_class where relnamespace='public'::regnamespace and relkind='r'"
   );
-  expect(tables.rows.length).toBeGreaterThanOrEqual(9);
+  expect(tables.rows).toHaveLength(8);
   for (const table of tables.rows) {
     expect(table.relrowsecurity).toBe(true);
     await expect(asRole('anon', 'select * from public.' + table.relname)).rejects.toThrow(/permission denied/);
@@ -90,21 +114,27 @@ it('denies direct Storage reads and writes even with a broad permissive policy',
   }
 });
 
+it('preserves in-progress uploads and published files when migrating populated tables', async () => {
+  expect((await db.query(
+    'select status, draft_token_hash is not null as has_token from public.print_requests where id=$1', [legacyDraft]
+  )).rows).toEqual([{ status: null, has_token: true }]);
+  expect((await asRole('authenticated', "select id from public.request_files where id='" + legacyFile + "'")).rows)
+    .toHaveLength(0);
+  await expect(asRole('authenticated', 'select draft_token_hash from public.print_requests'))
+    .rejects.toThrow(/permission denied/);
+  expect((await db.query(
+    "select id, uploaded_at is not null as verified from public.request_files where storage_key='files/B'"
+  )).rows).toEqual([{ id: publishedFile, verified: true }]);
+});
+
 it('submits once, prevents cross-shop transitions, and rejects cancellation once printing', async () => {
-  await db.exec(`
-    update public.shops set is_online=true where id='${shopA}';
-    insert into public.upload_sessions (id,shop_id,qr_version,secret_hash)
-      values ('30000000-0000-4000-8000-000000000001','${shopA}',1,decode(repeat('cc',32),'hex'));
-    insert into public.upload_slots
-      (id,session_id,original_name,mime_type,size,storage_key,uploaded_at,scan_status,page_count)
-      values ('40000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001','invoice.pdf',
-        'application/pdf',100,'clean/invoice',now(),'not_scanned',2);
-  `);
+  await db.query('update public.shops set is_online=true where id=$1', [shopA]);
   const statement = `select public.submit_print('${shopA}',repeat('a',32),decode(repeat('cc',32),'hex'),
     decode(repeat('dd',32),'hex'),'Customer','5550101234','Private instruction',
     '[{"id":"40000000-0000-4000-8000-000000000001","options":{}}]',
     (select supported_options from public.shops where id='${shopA}')) as id`;
   const { rows: [request] } = await db.query<{ id: string }>(statement);
+  expect(request.id).toBe(legacyDraft);
   expect((await db.query(statement)).rows).toEqual([request]);
   const change = (owner: string, status: string) =>
     db.query(`select (public.change_print_status('${request.id}',${owner},decode(repeat('dd',32),'hex'),'${status}',null,null)).status`);
@@ -151,7 +181,8 @@ it('retains failed deletion work and removes sensitive metadata only after verif
 
 it('keeps the SQL editor setup in sync with the CLI migrations', () => {
   const parts = readdirSync(migrations).filter((file) => file.endsWith('.sql')).sort()
-    .map((file) => '-- ' + file + '\n' + readFileSync(migrations + '/' + file, 'utf8').replace(/\r\n/g, '\n').trimEnd());
+    .map((file) => '-- ' + file + '\n' + readFileSync(migrations + '/' + file, 'utf8').replace(/\r\n/g, '\n').trimEnd()
+      .replace(/^begin;\n\n([\s\S]+)\n\ncommit;$/, '$1'));
   const combined = '-- PrintBridge schema for a fresh Supabase database.\nbegin;\n\n' + parts.join('\n\n') + '\n\ncommit;\n';
   expect(readFileSync('supabase/setup.sql', 'utf8').replace(/\r\n/g, '\n')).toBe(combined);
 });
@@ -178,7 +209,7 @@ it('caps pending drafts per IP and retains a recheck for abandoned direct upload
     select (public.reserve_public_upload($1, repeat('a',32), decode(repeat('e1',32),'hex'),
       '40000000-0000-4000-8000-000000000002', 'test.pdf', 'application/pdf', 100, $2)).storage_key
   `, [shopA, ip]);
-  await db.exec("update public.upload_sessions set expires_at=now() where secret_hash=decode(repeat('e1',32),'hex')");
+  await db.exec("update public.print_requests set draft_expires_at=now() where draft_token_hash=decode(repeat('e1',32),'hex')");
   await db.exec("select public.prepare_deletions()");
   const check = await db.query("select run_after<=now() as due,recheck_after>now() as recheck from public.deletion_jobs where storage_key=$1",
     [reservation.rows[0].storage_key]);

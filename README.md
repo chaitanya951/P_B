@@ -12,6 +12,12 @@ PrintBridge lets a print shop receive files from a public QR link. Owners sign i
 
 Vercel handles HTTP-to-HTTPS redirects. PrintBridge adds HSTS for the configured HTTPS origin. The Git integration uses the standard Next.js build; this project needs no `vercel.json`. [Vercel HTTPS behavior](https://vercel.com/docs/security/reverse-proxy)
 
+### Upgrade an existing PrintBridge database
+
+Back up the database and schedule a short maintenance window for the upload schema upgrade. Apply [the consolidation migration](supabase/migrations/20261219084129_consolidate_uploads.sql), then release the matching Vercel build before reopening uploads. The previous build still queries the two staging tables. Apply this migration alone if all earlier migrations are already recorded.
+
+Drafts now live in `print_requests` and pending files in `request_files`. The migration copies existing rows before dropping the two staging tables. Tracking links, submitted file IDs, and Storage paths stay the same.
+
 ### Vercel environment variable names
 
 | Variable | Use |

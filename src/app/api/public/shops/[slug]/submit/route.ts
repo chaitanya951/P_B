@@ -17,16 +17,16 @@ export function POST(request: Request, context: { params: Promise<{ slug: string
     await limit('submit-shop:' + shop.id, 60);
     const hash = hashForDb(input.token);
     const db = admin();
-    const draft = checked(await db.from('upload_sessions').select('id,request_id')
-      .eq('shop_id', shop.id).eq('secret_hash', hash).eq('qr_version', shop.qr_version)
-      .gt('expires_at', new Date().toISOString()).maybeSingle());
+    const draft = checked(await db.from('print_requests').select('id,status')
+      .eq('shop_id', shop.id).eq('draft_token_hash', hash).eq('draft_qr_version', shop.qr_version)
+      .gt('draft_expires_at', new Date().toISOString()).maybeSingle());
     if (!draft) throw new HttpError(404, 'This upload session ended. Start again.');
     const token = issuedTrackingToken(input.token);
-    if (!draft.request_id) {
+    if (draft.status === null) {
       if (!shop.is_online) throw new HttpError(409, 'This shop is offline. Please try again when it reopens.');
       const options = readShop(shop).options;
-      const rows = checked(await db.from('upload_slots').select('id,page_count,scan_status')
-        .eq('session_id', draft.id).is('removed_at', null)) || [];
+      const rows = checked(await db.from('request_files').select('id,page_count,scan_status')
+        .eq('request_id', draft.id).is('removed_at', null)) || [];
       const files = new Map(rows.map((file) => [file.id, file]));
       if (files.size !== input.files.length) throw new HttpError(409, 'Finish uploading or remove any unfinished files.');
       for (const entry of input.files) {

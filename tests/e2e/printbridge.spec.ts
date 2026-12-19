@@ -75,7 +75,7 @@ test('QR to upload, live tracking, owner completion and verified Storage deletio
   await ownerPage.getByRole('link', { name: /Cedar Customer/ }).click();
   await expect(ownerPage).toHaveURL(/\/owner\/request\/[a-f0-9-]+$/);
   const id = new URL(ownerPage.url()).pathname.split('/').at(-1)!;
-  const files = await service().from('request_files').select('id,storage_key,preview_key,original_name,page_count,print_options').eq('request_id', id);
+  const files = await service().from('request_files').select('id,storage_key,preview_key,original_name,page_count,print_options').eq('request_id', id).is('removed_at', null);
   expect(files.error).toBeNull();
   expect(files.data).toHaveLength(3);
   for (const file of files.data!) {
@@ -192,7 +192,7 @@ test('anonymous access and tenant IDs cannot cross the app or Storage boundary',
   expect(offline.status()).toBe(409);
 
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
-  for (const table of ['owners','shops','print_requests','request_files','status_events','audit_logs','upload_sessions','upload_slots','deletion_jobs','rate_limits']) {
+  for (const table of ['owners','shops','print_requests','request_files','status_events','audit_logs','deletion_jobs','rate_limits']) {
     const response = await customer.get(storageUrl + '/rest/v1/' + table + '?select=*', { headers: { apikey: key } });
     expect([401,403,404]).toContain(response.status());
   }
@@ -243,8 +243,8 @@ test('signed upload checks the actual bytes and is scoped to the verified draft'
   expect((await verify(token, correctId)).ok()).toBe(true);
   expect((await service().storage.from('print-documents').exists(correct.path)).data).toBe(true);
   const hashes = [token, other].map((value) => '\\x' + createHash('sha256').update(value).digest('hex'));
-  const expired = await service().from('upload_sessions').update({ expires_at: new Date().toISOString() })
-    .in('secret_hash', hashes);
+  const expired = await service().from('print_requests').update({ draft_expires_at: new Date().toISOString() })
+    .in('draft_token_hash', hashes);
   expect(expired.error).toBeNull();
   await owner.dispose();
   await customer.dispose();
