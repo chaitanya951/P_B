@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "codex/printbridge-rollout-review": false
+    }
+  }
+}
